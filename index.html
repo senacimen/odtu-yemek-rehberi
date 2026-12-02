@@ -387,6 +387,9 @@ body[class*="term-"] .tray-fab { text-shadow: none; }
 .kk-table td.win::before { content: "★ "; }
 .kk-table .iname { text-transform: uppercase; font-weight: 700; }
 .kk-sim { display: block; font-size: 0.68rem; color: var(--muted); }
+.kk-q { align-self: stretch; max-width: 30rem; padding: 0.6rem 0.8rem; border: 1px solid var(--line); border-radius: 6px; background: var(--field); color: var(--ink); font-family: var(--mono); font-size: 0.95rem; }
+.kk-q:focus { outline: 2px solid var(--red); outline-offset: 1px; }
+@media (max-width: 600px) { .kk-table { font-size: 0.74rem; } .kk-table td, .kk-table th { padding-left: 0.3rem; padding-right: 0.3rem; } }
 .kk-score { margin: 0; font-family: var(--mono); font-size: 0.95rem; }
 .kk-score b { color: var(--red); }
 .kk-menus { align-self: stretch; display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; }
@@ -1342,7 +1345,73 @@ body[class*="term-"]::after {
   }
 
   /* Kafa Kafaya */
-  var kk = { a: null, b: null };
+  var kk = { a: null, b: null, mode: "mekan", q: "" };
+  function dishKey(n) { return norm(String(n || "").replace(/\(.*?\)/g, " ")).replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim(); }
+  function sharedDishes() {
+    var g = {};
+    menuItems(state.venues).forEach(function (x) {
+      var k = dishKey(x.it.n); if (!k) return;
+      var e = g[k] = g[k] || { k: k, label: x.it.n.replace(/\s*\(.*?\)\s*/g, " ").trim(), vs: new Set() };
+      e.vs.add(x.v.id);
+    });
+    return Object.keys(g).map(function (k) { return g[k]; }).filter(function (e) { return e.vs.size > 1; })
+      .sort(function (a, b) { return b.vs.size - a.vs.size || a.label.localeCompare(b.label, "tr"); });
+  }
+  function dishMatches(q) {
+    var words = dishKey(q).split(" ").filter(Boolean);
+    if (!words.length) return [];
+    return menuItems(state.venues).filter(function (x) {
+      var k = " " + dishKey(x.it.n) + " " + dishKey(x.c.t) + " ";
+      return words.every(function (w) { return k.indexOf(" " + w) !== -1; });
+    });
+  }
+  function dishResults(q) {
+    var box = el("div", { "class": "kk-sec" });
+    if (!dishKey(q)) { box.append(el("p", { "class": "empty", text: "Bir yemek adı yaz ya da yukarıdaki ortak yemeklerden birini seç." })); return box; }
+    var rows = byPrice(dishMatches(q), "asc");
+    if (!rows.length) { box.append(el("p", { "class": "empty", text: "“" + q + "” hiçbir menüde yok." })); return box; }
+    var priced = rows.filter(function (r) { return r.price != null; });
+    var vcount = new Set(rows.map(function (r) { return r.v.id; })).size;
+    if (priced.length) {
+      var lo = priced[0].price, hi = priced[priced.length - 1].price;
+      var avg = priced.reduce(function (a, r) { return a + r.price; }, 0) / priced.length;
+      box.append(el("div", { "class": "tea-stats" }, [
+        el("div", { "class": "tstat" }, [el("span", { text: "En ucuz" }), el("b", { text: money(lo) }), el("small", { text: priced[0].v.name })]),
+        el("div", { "class": "tstat" }, [el("span", { text: "Ortalama" }), el("b", { text: money(avg) }), el("small", { text: vcount + " mekan · " + rows.length + " kalem" })]),
+        priced.length > 1 ? el("div", { "class": "tstat" }, [el("span", { text: "En pahalı" }), el("b", { text: money(hi) }), el("small", { text: priced[priced.length - 1].v.name })]) : null
+      ]));
+    }
+    var lo2 = priced.length ? priced[0].price : null;
+    box.append(el("table", { "class": "kk-table" }, [
+      el("thead", {}, [el("tr", {}, [el("th", { text: "Yemek" }), el("th", { text: "Mekan" }), el("th", { "class": "num", text: "Fiyat" }), el("th", { "class": "num", text: "Fark" }), el("th", {})])]),
+      el("tbody", {}, rows.map(function (r) {
+        var win = r.price != null && r.price === lo2 && priced.length > 1;
+        return el("tr", {}, [
+          el("td", {}, [el("span", { "class": "iname", text: r.it.n }), r.it.d ? el("span", { "class": "kk-sim", text: r.it.d }) : null]),
+          el("td", {}, [el("a", { href: "#mekan-" + r.v.id, style: "color:inherit", text: r.v.name }), el("span", { "class": "kk-sim", text: cat(r.v.type).one })]),
+          el("td", { "class": "num" + (win ? " win" : ""), text: r.price == null ? "—" : money(r.price) }),
+          el("td", { "class": "num", text: r.price == null || lo2 == null ? "—" : r.price === lo2 ? "en ucuz" : "+" + money(r.price - lo2) }),
+          el("td", { "class": "num" }, [addBtn(r.v, r.it)])
+        ]);
+      }))
+    ]));
+    return box;
+  }
+  function dishPage(head) {
+    var res = el("div", { "class": "kk-sec" }, [dishResults(kk.q)]);
+    function show() { res.replaceChildren(dishResults(kk.q)); chips.querySelectorAll(".pill").forEach(function (b) { b.setAttribute("aria-pressed", String(dishKey(b.dataset.q) === dishKey(kk.q))); }); }
+    var inp = el("input", { type: "search", "class": "kk-q", placeholder: "Yemek ara: çay, kajun tavuk, penne…", "aria-label": "Karşılaştırılacak yemek", value: kk.q });
+    inp.value = kk.q;
+    inp.addEventListener("input", function () { kk.q = inp.value; show(); });
+    var sh = sharedDishes();
+    var chips = el("div", { "class": "pills" }, sh.slice(0, 24).map(function (e) {
+      var b = el("button", { "class": "pill", type: "button", "aria-pressed": String(dishKey(e.label) === dishKey(kk.q)), onclick: function () { kk.q = e.label; inp.value = e.label; show(); } },
+        [e.label, el("span", { "class": "count", text: "×" + e.vs.size })]);
+      b.dataset.q = e.label; return b;
+    }));
+    return [el("div", { "class": "kk-sec" }, [inp,
+      sh.length ? el("p", { "class": "kk-sim", style: "font-size:0.72rem", text: "Birden fazla mekanda olan yemekler:" }) : null, sh.length ? chips : null]), res];
+  }
   function stem(t) { var w = norm(t).trim().split(/\s+/).filter(Boolean), h = w[w.length - 1] || ""; h = h.replace(/(si|su|i|u)$/, ""); return h.length >= 3 ? h : ""; }
   function matchMenus(A, B) {
     var ia = menuItems([A]), ib = menuItems([B]), usedA = new Set(), usedB = new Set(), out = [];
@@ -1382,8 +1451,12 @@ body[class*="term-"]::after {
   function kafaPage() {
     var head = el("div", {}, [
       el("h1", { "class": "page-title", text: "Kafa Kafaya" }),
-      el("p", { "class": "page-sub", text: "İki mekan seç, menüler ve özellikler karşı karşıya gelsin." })
+      el("p", { "class": "page-sub", text: kk.mode === "yemek" ? "Bir yemek seç, hangi mekanda kaça olduğunu yan yana gör." : "İki mekan seç, menüler ve özellikler karşı karşıya gelsin." })
     ]);
+    var modes = el("div", { "class": "pills", role: "group", "aria-label": "Karşılaştırma türü" }, [["mekan", "Mekan vs mekan"], ["yemek", "Yemek bazında"]].map(function (o) {
+      return el("button", { "class": "pill", type: "button", "aria-pressed": String(kk.mode === o[0]), text: o[1], onclick: function () { kk.mode = o[0]; render(); } });
+    }));
+    if (kk.mode === "yemek") return el("section", { "class": "page" }, [head, quip("kafa"), modes].concat(dishPage(head)));
     if (state.venues.length < 2) return el("section", { "class": "page" }, [head, el("p", { "class": "empty", text: "Karşılaştırmak için en az iki mekan gerekiyor." })]);
     if (!venue(kk.a)) kk.a = state.venues[0].id;
     if (!venue(kk.b) || kk.b === kk.a) kk.b = state.venues.filter(function (v) { return v.id !== kk.a; })[0].id;
@@ -1398,7 +1471,7 @@ body[class*="term-"]::after {
       el("div", { "class": "vs-mid", "aria-hidden": "true", text: "VS" }),
       el("div", { "class": "vs-name b" }, [B.name, el("small", { text: cat(B.type).one })])
     ]);
-    var parts = [head, quip("kafa"), sampleNote(), pick, vsBar];
+    var parts = [head, quip("kafa"), modes, sampleNote(), pick, vsBar];
 
     if (hasSpec(A) || hasSpec(B)) {
       var sa = A.special || {}, sb = B.special || {}, wa = 0, wb = 0;
